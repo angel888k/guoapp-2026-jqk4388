@@ -25,8 +25,8 @@ const (
 )
 
 var (
-	nativeModuleUpdateServer    = ""
-	nativeModuleUpdatePublicKey = ""
+	nativeModuleUpdateServer    = "https://152.175.34.175,https://guoapp-update.xc-xanerix.workers.dev"
+	nativeModuleUpdatePublicKey = "c6P82n7vevdj72SOpu6N9vq7mG3rLIfUZ5e86mVUh6A="
 	managedModulePathPattern    = regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
 )
 
