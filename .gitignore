@@ -52,6 +52,9 @@ desktop.ini
 
 /native/core/bundled/*
 !/native/core/bundled/.gitkeep
+!/native/core/bundled/hongguo/
+!/native/core/bundled/hongguo/manifest.json
+!/native/core/bundled/hongguo/main.js
 /bundled-modules/
 /scratchpad/
 # Widget Preview related

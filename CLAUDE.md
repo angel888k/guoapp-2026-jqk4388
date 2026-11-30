@@ -27,4 +27,4 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## 站源
 
-本体不内置站源，站源是运行时加载的 JS 模块（`native/core/module_*.go`，示例 `native/module_example`）。官方站源正从私有仓库 `guoapp-sources`（本机 `../guoapp-sources`）里的 Go 代码改写成 JS 模块，改写后的模块放在同级文件夹 `../guoapp-modules/<标识>/`（那里有自己的 `CLAUDE.md`）；`guoapp-sources` 只读、只作对照，不要改动，也不再编译。探测脚本 skill `masked-probe` 在 `guoapp-sources` 的 `.claude/skills/` 里。需要真实数据时调用插件调试EDGE浏览器获取数据接口（`M:\Docment\GitHub\blank\edge-debug`）。
+本体内置红果站源（`native/core/bundled/hongguo`，随仓库提交，由 `go:embed` 打进核心），其他站源是运行时加载的 JS 模块（`native/core/module_*.go`，示例 `native/module_example`）。官方站源正从私有仓库 `guoapp-sources`（本机 `../guoapp-sources`）里的 Go 代码改写成 JS 模块，改写后的模块放在同级文件夹 `../guoapp-modules/<标识>/`（那里有自己的 `CLAUDE.md`）；`guoapp-sources` 只读、只作对照，不要改动，也不再编译。探测脚本 skill `masked-probe` 在 `guoapp-sources` 的 `.claude/skills/` 里。需要真实数据时调用插件调试EDGE浏览器获取数据接口（`M:\Docment\GitHub\blank\edge-debug`）。

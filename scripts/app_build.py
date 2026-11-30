@@ -52,6 +52,9 @@ app = AppBuild()
 
 
 def prepare_bundled_modules(extra=()):
+    items = [item for item in [*os.environ.get('BUNDLED_MODULES', '').split(','), *extra] if item.strip()]
+    if not items:
+        return
     BUNDLED_DIRECTORY.mkdir(parents=True, exist_ok=True)
     for child in BUNDLED_DIRECTORY.iterdir():
         if child.name != '.gitkeep':
@@ -59,9 +62,7 @@ def prepare_bundled_modules(extra=()):
                 shutil.rmtree(child)
             else:
                 child.unlink()
-    for item in [*os.environ.get('BUNDLED_MODULES', '').split(','), *extra]:
-        if not item.strip():
-            continue
+    for item in items:
         source = Path(item.strip())
         if not source.is_absolute():
             source = ROOT / source
