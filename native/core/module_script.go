@@ -52,8 +52,9 @@ type jsFetchRequest struct {
 	Method          string            `json:"method"`
 	URL             string            `json:"url"`
 	Headers         map[string]string `json:"headers"`
-	Body            string            `json:"body"`
+	Body            goja.Value        `json:"body"`
 	BodyBase64      string            `json:"bodyBase64"`
+	Binary          bool              `json:"binary"`
 	TimeoutMS       int64             `json:"timeoutMs"`
 	Limit           int64             `json:"limit"`
 	FollowRedirects bool              `json:"followRedirects"`
@@ -67,7 +68,7 @@ type jsFetchRequest struct {
 type jsFetchResponse struct {
 	Status    int                 `json:"status"`
 	Headers   map[string][]string `json:"headers"`
-	Body      string              `json:"body"`
+	Body      any                 `json:"body"`
 	Blocked   bool                `json:"blocked"`
 	Oversized bool                `json:"oversized"`
 }
@@ -128,6 +129,8 @@ type jsCredentials struct {
 	Referer   string `json:"referer"`
 	UserAgent string `json:"userAgent"`
 	ExpiresMS int64  `json:"expiresMs"`
+
+	OmitFetchMetadata bool `json:"omitFetchMetadata"`
 }
 
 type jsMedia struct {
@@ -147,7 +150,7 @@ func (media jsMedia) providerMedia() ProviderMedia {
 		HLSKey: media.HLSKey, CENCKey: media.CENCKey, Duration: time.Duration(media.DurationMS) * time.Millisecond}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &MediaCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
-			Referer: credentials.Referer, UserAgent: credentials.UserAgent}
+			Referer: credentials.Referer, UserAgent: credentials.UserAgent, OmitFetchMetadata: credentials.OmitFetchMetadata}
 		if credentials.ExpiresMS > 0 {
 			converted.Credentials.Expires = time.UnixMilli(credentials.ExpiresMS)
 		}
@@ -163,7 +166,7 @@ func moduleMedia(media ProviderMedia) jsMedia {
 		HLSKey: media.HLSKey, CENCKey: media.CENCKey, DurationMS: media.Duration.Milliseconds()}
 	if credentials := media.Credentials; credentials != nil {
 		converted.Credentials = &jsCredentials{Cookie: credentials.Cookie, Origin: credentials.Origin,
-			Referer: credentials.Referer, UserAgent: credentials.UserAgent}
+			Referer: credentials.Referer, UserAgent: credentials.UserAgent, OmitFetchMetadata: credentials.OmitFetchMetadata}
 		if !credentials.Expires.IsZero() {
 			converted.Credentials.ExpiresMS = credentials.Expires.UnixMilli()
 		}
@@ -262,7 +265,7 @@ func (p *jsProvider) ResolveMedia(ctx context.Context, task Task) (ProviderMedia
 }
 
 func (p *jsProvider) call(ctx context.Context, function string, result any, arguments ...any) error {
-	ctx, cancel := context.WithTimeout(ctx, moduleCallTimeout)
+	ctx, cancel := context.WithTimeout(withProxySource(ctx, p.module.manifest.ID), moduleCallTimeout)
 	defer cancel()
 	encoded, err := json.Marshal(arguments)
 	if err != nil {
@@ -370,11 +373,25 @@ func (p *jsProvider) hostObject(instance *jsInstance) *goja.Object {
 		"dramaId":   func(sourceID string) string { return ProviderDramaID(id, sourceID) },
 		"chapterId": func(sourceID, key string) string { return ProviderChapterID(id, sourceID, key) },
 		"fetch": func(request jsFetchRequest) jsFetchResponse {
-			response, err := p.fetch(instance.ctx, request)
-			if err != nil {
-				instance.failResponse(err, response)
+			var body []byte
+			if request.BodyBase64 != "" {
+				if data, err := base64.StdEncoding.DecodeString(request.BodyBase64); err == nil {
+					body = data
+				}
 			}
-			return response
+			if body == nil && request.Body != nil && !goja.IsUndefined(request.Body) && !goja.IsNull(request.Body) {
+				body = instance.bytesOf(request.Body)
+			}
+			response, err := p.fetch(instance.ctx, request, body)
+			result := jsFetchResponse{Status: response.Status, Body: string(response.Body), Blocked: response.Blocked, Oversized: response.Oversized}
+			if err != nil {
+				instance.failResponse(err, result)
+			}
+			result.Headers = response.Header
+			if request.Binary {
+				result.Body = instance.bytesValue(response.Body)
+			}
+			return result
 		},
 		"fetchText": func(request jsTextRequest) jsTextResponse {
 			response, err := p.fetchText(instance.ctx, request)
@@ -458,17 +475,6 @@ func moduleBody(body string) []byte {
 	return []byte(body)
 }
 
-func moduleRequestBody(request jsFetchRequest) []byte {
-	if request.BodyBase64 == "" {
-		return moduleBody(request.Body)
-	}
-	data, err := base64.StdEncoding.DecodeString(request.BodyBase64)
-	if err != nil {
-		return moduleBody(request.Body)
-	}
-	return data
-}
-
 func parseModuleURL(raw string) (jsURL, error) {
 	address, err := url.Parse(raw)
 	if err != nil {
@@ -510,22 +516,17 @@ func (p *jsProvider) fetchText(ctx context.Context, request jsTextRequest) (jsTe
 	return jsTextResponse{Body: response.Body, URL: response.URL}, err
 }
 
-func (p *jsProvider) fetch(ctx context.Context, request jsFetchRequest) (jsFetchResponse, error) {
+func (p *jsProvider) fetch(ctx context.Context, request jsFetchRequest, body []byte) (HTTPResponse, error) {
 	if err := p.allowedAddress(request.URL); err != nil {
-		return jsFetchResponse{}, err
+		return HTTPResponse{}, err
 	}
 	if request.Background {
 		ctx = context.WithValue(ctx, BackgroundCatalogKey{}, true)
 	}
-	response, err := p.host.Fetch(ctx, HTTPRequest{
+	return p.host.Fetch(ctx, HTTPRequest{
 		Label: p.module.manifest.Name, Method: request.Method, URL: request.URL, Header: request.Headers,
-		Body: moduleRequestBody(request), Timeout: time.Duration(request.TimeoutMS) * time.Millisecond, Limit: request.Limit,
+		Body: body, Timeout: time.Duration(request.TimeoutMS) * time.Millisecond, Limit: request.Limit,
 		FollowRedirects: request.FollowRedirects, AnyStatus: request.AnyStatus, AcceptJSONStatus: request.AcceptStatus, Ticket: request.Ticket,
 		Direct: request.Direct,
 	})
-	if err != nil {
-		return jsFetchResponse{Status: response.Status, Body: string(response.Body), Blocked: response.Blocked, Oversized: response.Oversized}, err
-	}
-	return jsFetchResponse{Status: response.Status, Headers: response.Header, Body: string(response.Body),
-		Blocked: response.Blocked, Oversized: response.Oversized}, nil
 }

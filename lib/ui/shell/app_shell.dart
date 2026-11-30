@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../app_language.dart';
 import '../../download_converter.dart';
 import '../../merge_queue.dart';
 import '../../download_overview.dart';
@@ -29,8 +31,9 @@ enum AppTab {
   history('历史', Icons.history_rounded, Icons.history_rounded),
   mine('我的', Icons.person_outline_rounded, Icons.person_rounded);
 
-  const AppTab(this.label, this.icon, this.selectedIcon);
-  final String label;
+  const AppTab(this._label, this.icon, this.selectedIcon);
+  final String _label;
+  String get label => tr(_label);
   final IconData icon;
   final IconData selectedIcon;
 }
@@ -63,18 +66,43 @@ class ShellForeground extends InheritedWidget {
       foreground != oldWidget.foreground;
 }
 
+class ShellBars extends InheritedNotifier<ValueNotifier<bool>> {
+  const ShellBars({super.key, required super.notifier, required super.child});
+
+  static bool shown(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<ShellBars>()
+          ?.notifier
+          ?.value ??
+      true;
+}
+
+class HideOnScroll extends StatelessWidget {
+  const HideOnScroll({super.key, required this.alignment, required this.child});
+  final Alignment alignment;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ClipRect(
+    child: AnimatedAlign(
+      alignment: alignment,
+      heightFactor: ShellBars.shown(context) ? 1 : 0,
+      duration: Motion.of(context, Motion.medium),
+      curve: Motion.standard,
+      child: child,
+    ),
+  );
+}
+
 class AppShell extends StatefulWidget {
   const AppShell({super.key, required this.store});
   final LocalStore store;
 
   @override
-  State<AppShell> createState() => _AppShellState();
+  State<AppShell> createState() => AppShellState();
 }
 
-class _AppShellState extends State<AppShell> {
-  final _heroes = [
-    for (final _ in AppTab.values) MaterialApp.createMaterialHeroController(),
-  ];
+class AppShellState extends State<AppShell> {
   final _navigators = [
     for (final _ in AppTab.values) GlobalKey<NavigatorState>(),
   ];
@@ -85,7 +113,11 @@ class _AppShellState extends State<AppShell> {
   final _header = FocusNode();
   final _televisionTabs = GlobalKey();
   final _explore = GlobalKey<ExplorePageState>();
-  var _tab = AppTab.explore;
+  static const _revealVelocity = 400.0;
+  final _barsShown = ValueNotifier(true);
+  final _scrollClock = Stopwatch()..start();
+  var _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+  late var _tab = widget.store.canBrowse ? AppTab.explore : AppTab.follow;
   var _headerFocused = false;
   FocusNode? _lastFocus;
   Timer? _exitWindow;
@@ -96,14 +128,25 @@ class _AppShellState extends State<AppShell> {
 
   NavigatorState? get _navigator => _navigators[_tab.index].currentState;
 
+  bool get canPopCurrentTab => _navigator?.canPop() ?? false;
+
+  Future<bool> popCurrentTab() async {
+    final navigator = _navigator;
+    if (navigator == null || !navigator.canPop()) return false;
+    return navigator.maybePop();
+  }
+
   @override
   void initState() {
     super.initState();
     FocusManager.instance.addListener(_followFocus);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
-      unawaited(offerRestoredModules(context, widget.store));
-      runStartupChecks(context, widget.store);
+      startBackgroundStartupTasks(context, widget.store);
+      try {
+        await offerRestoredModules(context, widget.store);
+      } catch (_) {}
+      if (mounted) await runStartupChecks(context, widget.store);
     });
   }
 
@@ -135,12 +178,10 @@ class _AppShellState extends State<AppShell> {
     for (final scroll in _tabScrolls) {
       scroll.dispose();
     }
-    for (final hero in _heroes) {
-      hero.dispose();
-    }
     _followEntry.dispose();
     _mineEntry.dispose();
     _header.dispose();
+    _barsShown.dispose();
     _exitWindow?.cancel();
     _converter?.dispose();
     _merges?.dispose();
@@ -152,14 +193,44 @@ class _AppShellState extends State<AppShell> {
   List<AppTab> get _tabs => [
     for (final tab in AppTab.values)
       if (switch (tab) {
+        AppTab.explore => widget.store.canBrowse,
         AppTab.history =>
           widget.store.historyTab && !AppScope.of(context).television,
-        AppTab.explore || AppTab.follow || AppTab.mine => true,
+        AppTab.follow || AppTab.mine => true,
       })
         tab,
   ];
 
-  void _select(AppTab tab) => setState(() => _tab = tab);
+  void _select(AppTab tab) {
+    _barsShown.value = true;
+    setState(() => _tab = tab);
+  }
+
+  bool _scrolled(ScrollNotification notification) {
+    final metrics = notification.metrics;
+    if (metrics.axis != Axis.vertical) return false;
+    if (notification is ScrollStartNotification) {
+      _scrollVelocity = VelocityTracker.withKind(PointerDeviceKind.touch);
+    }
+    if (metrics.pixels <= metrics.minScrollExtent) {
+      _barsShown.value = true;
+    } else if (notification is ScrollUpdateNotification &&
+        !metrics.outOfRange) {
+      _scrollVelocity.addPosition(
+        _scrollClock.elapsed,
+        Offset(0, metrics.pixels),
+      );
+      final delta = notification.scrollDelta ?? 0;
+      if (delta > 0) {
+        _barsShown.value = false;
+      } else if (delta < 0) {
+        final velocity =
+            _scrollVelocity.getVelocityEstimate()?.pixelsPerSecond.dy ?? 0;
+        if (-velocity >= _revealVelocity) _barsShown.value = true;
+      }
+    }
+    return false;
+  }
 
   void _tap(AppTab tab) {
     if (tab != _tab) return _select(tab);
@@ -187,7 +258,7 @@ class _AppShellState extends State<AppShell> {
         content: Text(
           task.state == MergeState.done
               ? '「${task.fileName}」${task.message}'
-              : '「${task.fileName}」合并失败：${task.message}',
+              : tr('「{0}」合并失败：{1}', [task.fileName, task.message]),
         ),
       ),
     );
@@ -210,13 +281,14 @@ class _AppShellState extends State<AppShell> {
     if (navigator != null && await navigator.maybePop()) return;
     if (!mounted) return;
     final television = AppScope.of(context).television;
-    if (_tab == AppTab.explore && (!television || _headerFocused)) {
+    final home = _tabs.first;
+    if (_tab == home && (!television || _headerFocused)) {
       _armExit();
       return;
     }
     if (_tab == AppTab.explore) _explore.currentState?.refresh();
-    _select(AppTab.explore);
-    if (television) _tabFocus.first.requestFocus();
+    _select(home);
+    if (television) _tabFocus[home.index].requestFocus();
   }
 
   void _armExit() {
@@ -229,7 +301,7 @@ class _AppShellState extends State<AppShell> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        const SnackBar(content: Text('再按一次返回退出应用'), duration: window),
+        SnackBar(content: Text(tr('再按一次返回退出应用')), duration: window),
       );
   }
 
@@ -253,6 +325,10 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
+    final television = AppScope.of(context).television;
+    final tabs = _tabs;
+    final home = tabs.first;
+    if (!tabs.contains(_tab)) _tab = home;
     final stack = NotificationListener<NavigationNotification>(
       onNotification: (_) {
         setState(() {});
@@ -262,10 +338,11 @@ class _AppShellState extends State<AppShell> {
         index: _tab.index,
         children: [
           for (final tab in AppTab.values)
-            _TabFade(
-              selected: tab == _tab,
-              child: HeroControllerScope(
-                controller: _heroes[tab.index],
+            if (tab == AppTab.explore && !widget.store.canBrowse)
+              const SizedBox.shrink()
+            else
+              _TabFade(
+                selected: tab == _tab,
                 child: Navigator(
                   key: _navigators[tab.index],
                   routeTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
@@ -281,7 +358,6 @@ class _AppShellState extends State<AppShell> {
                   ],
                 ),
               ),
-            ),
         ],
       ),
     );
@@ -289,37 +365,44 @@ class _AppShellState extends State<AppShell> {
       foreground: ModalRoute.of(context)?.isCurrent ?? true,
       child: stack,
     );
-    final television = AppScope.of(context).television;
-    final tabs = _tabs;
-    if (!tabs.contains(_tab)) _tab = AppTab.explore;
     final covered = _navigator?.canPop() ?? false;
     return PopScope(
       canPop:
           _exitWindow != null &&
-          _tab == AppTab.explore &&
+          _tab == home &&
           !covered &&
           (!television || _headerFocused),
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) _back();
       },
       child: switch (AppScope.formFactorOf(context)) {
-        FormFactor.phone => Scaffold(
-          body: pages,
-          bottomNavigationBar: covered
-              ? null
-              : NavigationBar(
-                  selectedIndex: tabs.indexOf(_tab),
-                  onDestinationSelected: (index) => _tap(tabs[index]),
-                  destinations: [
-                    for (final tab in tabs)
-                      NavigationDestination(
-                        key: ValueKey('nav-${tab.name}'),
-                        icon: _badged(tab, Icon(tab.icon)),
-                        selectedIcon: _badged(tab, Icon(tab.selectedIcon)),
-                        label: tab.label,
-                      ),
-                  ],
-                ),
+        FormFactor.phone => ShellBars(
+          notifier: _barsShown,
+          child: Scaffold(
+            body: NotificationListener<ScrollNotification>(
+              onNotification: _scrolled,
+              child: pages,
+            ),
+            bottomNavigationBar: covered
+                ? null
+                : HideOnScroll(
+                    alignment: Alignment.topCenter,
+                    child: NavigationBar(
+                      height: 72,
+                      selectedIndex: tabs.indexOf(_tab),
+                      onDestinationSelected: (index) => _tap(tabs[index]),
+                      destinations: [
+                        for (final tab in tabs)
+                          NavigationDestination(
+                            key: ValueKey('nav-${tab.name}'),
+                            icon: _badged(tab, Icon(tab.icon)),
+                            selectedIcon: _badged(tab, Icon(tab.selectedIcon)),
+                            label: tab.label,
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
         ),
         FormFactor.pad || FormFactor.window => _wide(pages),
         FormFactor.television => Scaffold(
@@ -371,21 +454,23 @@ class _AppShellState extends State<AppShell> {
       : icon;
 
   Widget _televisionHeader() {
+    final visibleTabs = _tabs;
     final tabs = Row(
       key: _televisionTabs,
       spacing: 6,
       children: [
-        for (final tab in _tabs)
+        for (final tab in visibleTabs)
           _TelevisionTab(
             tab: tab,
             selected: tab == _tab,
+            autofocus: tab == visibleTabs.first,
             focusNode: _tabFocus[tab.index],
             onTap: () => _select(tab),
           ),
       ],
     );
     final store = widget.store;
-    if (store.source.isEmpty) {
+    if (!store.canBrowse || store.source.isEmpty) {
       return SizedBox(height: 48, child: tabs);
     }
     final source = SourceSite.byId(store.source);
@@ -417,10 +502,12 @@ class _AppShellState extends State<AppShell> {
           ),
           Expanded(
             child: RepaintBoundary(
-              child: MediaQuery.removePadding(
-                context: context,
-                removeLeft: true,
-                child: pages,
+              child: Builder(
+                builder: (body) => MediaQuery.removePadding(
+                  context: body,
+                  removeLeft: true,
+                  child: pages,
+                ),
               ),
             ),
           ),
@@ -549,7 +636,7 @@ class _SideBarState extends State<_SideBar> {
                           : Center(
                               child: BarButton(
                                 icon: Icons.menu_rounded,
-                                tooltip: expanded ? '收起侧栏' : '展开侧栏',
+                                tooltip: expanded ? tr('收起侧栏') : tr('展开侧栏'),
                                 onPressed: onToggle,
                               ),
                             ),
@@ -711,11 +798,13 @@ class _TelevisionTab extends StatelessWidget {
   const _TelevisionTab({
     required this.tab,
     required this.selected,
+    required this.autofocus,
     required this.focusNode,
     required this.onTap,
   });
   final AppTab tab;
   final bool selected;
+  final bool autofocus;
   final FocusNode focusNode;
   final VoidCallback onTap;
 
@@ -735,7 +824,7 @@ class _TelevisionTab extends StatelessWidget {
         child: InkWell(
           key: ValueKey('nav-${tab.name}'),
           focusNode: focusNode,
-          autofocus: tab == AppTab.explore,
+          autofocus: autofocus,
           focusColor: Colors.transparent,
           onTap: onTap,
           child: Container(

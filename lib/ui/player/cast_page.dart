@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../app_language.dart';
 import '../../core_bridge.dart';
+import '../../media_controls.dart';
 import '../../models.dart';
 import '../../playback_session.dart';
 import 'playback_sheets.dart';
@@ -12,7 +14,7 @@ import 'player_surface.dart' show formatClock;
 bool get castSupported => !Platform.isIOS;
 
 Future<void> startCast(BuildContext context, PlaybackSession session) async {
-  if (session.player.state.playing) session.togglePlayback();
+  session.pause();
   final navigator = Navigator.of(context);
   CastDevice? picked;
   await showPlayerSheet(
@@ -88,16 +90,16 @@ class _CastDevicesState extends State<_CastDevices> {
     children: [
       SheetHeader(
         children: [
-          const Expanded(child: Text('选择投屏设备', style: sheetTitle)),
+          Expanded(child: Text(tr('选择投屏设备'), style: sheetTitle)),
           IconButton(
             onPressed: _searching ? null : _search,
             icon: const Icon(Icons.refresh_rounded),
-            tooltip: '重新搜索',
+            tooltip: tr('重新搜索'),
           ),
           IconButton(
             onPressed: () => Navigator.pop(context),
             icon: const Icon(Icons.close_rounded),
-            tooltip: '关闭',
+            tooltip: tr('关闭'),
           ),
         ],
       ),
@@ -107,7 +109,7 @@ class _CastDevicesState extends State<_CastDevices> {
             : _error != null
             ? _message(_error!)
             : _devices.isEmpty
-            ? _message('没有找到可投屏的设备。\n请确认电视或盒子已开机，并且和本机连着同一个 Wi-Fi，然后重新搜索。')
+            ? _message(tr('没有找到可投屏的设备。\n请确认电视或盒子已开机，并且和本机连着同一个 Wi-Fi，然后重新搜索。'))
             : ListView(
                 children: [
                   for (final device in _devices)
@@ -148,6 +150,7 @@ class _CastPageState extends State<CastPage> {
   bool _played = false;
   bool _polling = false;
   bool _leaving = false;
+  bool _intent = true;
 
   PlaybackSession get _session => widget.session;
   List<Episode> get _episodes => _session.detail.episodes;
@@ -162,6 +165,7 @@ class _CastPageState extends State<CastPage> {
   @override
   void dispose() {
     _timer?.cancel();
+    MediaControls.instance.release(this);
     if (!_leaving) {
       unawaited(
         _session.repository.castControl('stop').catchError((Object _) {}),
@@ -181,7 +185,9 @@ class _CastPageState extends State<CastPage> {
       _position = position;
       _duration = 0;
       _state = 'loading';
+      _intent = true;
     });
+    _syncMedia();
     _pending = () async {
       try {
         await _session.repository.castPlay(
@@ -196,8 +202,58 @@ class _CastPageState extends State<CastPage> {
         _error = '$error';
       }
       _busy = false;
-      if (mounted) setState(() {});
+      if (mounted) {
+        setState(() {});
+        _syncMedia();
+      }
     }();
+  }
+
+  void _syncMedia() {
+    final episode = _episodes[_index];
+    MediaControls.instance.update(
+      this,
+      MediaState(
+        title: _session.detail.drama.title,
+        subtitle: '${episode.title} · ${widget.device.name}',
+        artwork: _session.repository.knownCover(_session.detail.drama) ?? '',
+        active: _intent && !_leaving && (_busy || _started),
+        playing: !_busy && _state == 'playing',
+        position: Duration(milliseconds: (_position * 1000).round()),
+        duration: Duration(milliseconds: (_duration * 1000).round()),
+        rate: 1,
+        hasPrevious: _index > 0,
+        hasNext: _index + 1 < _episodes.length,
+        remote: true,
+      ),
+      _mediaCommand,
+    );
+  }
+
+  void _mediaCommand(MediaCommand command, Duration? position) {
+    if (!mounted || !_started || _busy || _leaving) return;
+    switch (command) {
+      case MediaCommand.play:
+        _setPlaying(true);
+      case MediaCommand.pause:
+        _setPlaying(false);
+      case MediaCommand.toggle:
+        _setPlaying(_state != 'playing');
+      case MediaCommand.next:
+        if (_index + 1 < _episodes.length) _play(_index + 1);
+      case MediaCommand.previous:
+        if (_index > 0) _play(_index - 1);
+      case MediaCommand.seek:
+        if (position == null || _duration <= 0) return;
+        setState(() => _position = position.inMilliseconds / 1000);
+        unawaited(_control('seek', position: _position));
+    }
+  }
+
+  void _setPlaying(bool playing) {
+    _intent = playing;
+    _syncMedia();
+    unawaited(_control(playing ? 'resume' : 'pause'));
   }
 
   Future<void> _poll() async {
@@ -210,6 +266,7 @@ class _CastPageState extends State<CastPage> {
       var ended = false;
       if (status.state == 'playing' || status.state == 'paused') {
         _played = true;
+        if (status.state == 'playing' && _state != 'playing') _intent = true;
         _position = status.position;
         if (status.duration > 0) _duration = status.duration;
         if (++_ticks % 5 == 0) _save();
@@ -223,7 +280,12 @@ class _CastPageState extends State<CastPage> {
         _state = status.state;
         _error = null;
       });
-      if (ended && _index + 1 < _episodes.length) _play(_index + 1);
+      if (ended && _index + 1 < _episodes.length) {
+        _play(_index + 1);
+      } else {
+        if (ended) _intent = false;
+        _syncMedia();
+      }
     } catch (error) {
       if (mounted && !_busy && ++_failures >= 3) {
         setState(() => _error = '$error');
@@ -275,14 +337,14 @@ class _CastPageState extends State<CastPage> {
   }
 
   String get _label {
-    if (_leaving) return '正在结束投屏…';
-    if (_busy) return '正在连接「${widget.device.name}」…';
-    if (!_started) return '投屏没有成功';
+    if (_leaving) return tr('正在结束投屏…');
+    if (_busy) return tr('正在连接「{0}」…', [widget.device.name]);
+    if (!_started) return tr('投屏没有成功');
     return switch (_state) {
-      'playing' => '正在播放',
-      'paused' => '已暂停',
-      'loading' => '电视正在加载…',
-      _ => '已停止',
+      'playing' => tr('正在播放'),
+      'paused' => tr('已暂停'),
+      'loading' => tr('电视正在加载…'),
+      _ => tr('已停止'),
     };
   }
 
@@ -305,7 +367,7 @@ class _CastPageState extends State<CastPage> {
           child: Scaffold(
             appBar: AppBar(
               leading: BackButton(onPressed: _exit),
-              title: const Text('投屏'),
+              title: Text(tr('投屏')),
             ),
             body: SafeArea(
               child: Center(
@@ -370,18 +432,12 @@ class _CastPageState extends State<CastPage> {
                                   : null,
                               icon: const Icon(Icons.skip_previous_rounded),
                               iconSize: 32,
-                              tooltip: '上一集',
+                              tooltip: tr('上一集'),
                             ),
                             if (_started || _busy)
                               IconButton.filled(
                                 onPressed: active
-                                    ? () => unawaited(
-                                        _control(
-                                          _state == 'playing'
-                                              ? 'pause'
-                                              : 'resume',
-                                        ),
-                                      )
+                                    ? () => _setPlaying(_state != 'playing')
                                     : null,
                                 icon: Icon(
                                   _state == 'playing'
@@ -389,7 +445,9 @@ class _CastPageState extends State<CastPage> {
                                       : Icons.play_arrow_rounded,
                                 ),
                                 iconSize: 40,
-                                tooltip: _state == 'playing' ? '暂停' : '播放',
+                                tooltip: _state == 'playing'
+                                    ? tr('暂停')
+                                    : tr('播放'),
                               )
                             else
                               IconButton.filled(
@@ -398,7 +456,7 @@ class _CastPageState extends State<CastPage> {
                                     : () => _play(_index, position: _position),
                                 icon: const Icon(Icons.refresh_rounded),
                                 iconSize: 40,
-                                tooltip: '重试',
+                                tooltip: tr('重试'),
                               ),
                             IconButton(
                               onPressed:
@@ -409,18 +467,20 @@ class _CastPageState extends State<CastPage> {
                                   : null,
                               icon: const Icon(Icons.skip_next_rounded),
                               iconSize: 32,
-                              tooltip: '下一集',
+                              tooltip: tr('下一集'),
                             ),
                           ],
                         ),
                         FilledButton.tonal(
                           onPressed: _leaving ? null : _exit,
-                          child: const Text('结束投屏'),
+                          child: Text(tr('结束投屏')),
                         ),
                         Text(
                           Platform.isAndroid
-                              ? '投屏期间可以切到后台或熄屏，但不要从最近任务里划掉应用：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。'
-                              : '投屏期间请保持应用运行：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。',
+                              ? tr(
+                                  '投屏期间可以切到后台或熄屏，但不要从最近任务里划掉应用：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。',
+                                )
+                              : tr('投屏期间请保持应用运行：视频要经本机转给电视，自动下一集和观看进度也靠应用运行。'),
                           textAlign: TextAlign.center,
                           style: muted,
                         ),

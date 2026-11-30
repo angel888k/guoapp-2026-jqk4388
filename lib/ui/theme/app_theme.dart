@@ -1,9 +1,28 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'motion.dart';
 
 abstract final class AppTheme {
+  static List<String> get cjkFontFallback {
+    if (Platform.isWindows) {
+      return const ['Microsoft YaHei'];
+    }
+    if (Platform.isIOS || Platform.isMacOS) {
+      return const ['PingFang SC', 'Hiragino Sans GB'];
+    }
+    if (Platform.isLinux) {
+      return const [
+        'Noto Sans CJK SC',
+        'Source Han Sans SC',
+        'WenQuanYi Micro Hei',
+      ];
+    }
+    return const ['Noto Sans CJK SC', 'Noto Sans SC'];
+  }
+
   static ThemeMode mode(String preference) => switch (preference) {
     'light' => ThemeMode.light,
     'dark' => ThemeMode.dark,
@@ -32,10 +51,17 @@ abstract final class AppTheme {
     required bool television,
     bool pureBlack = false,
   }) {
-    final seeded = ColorScheme.fromSeed(
+    final white = seed == Colors.white;
+    var seeded = ColorScheme.fromSeed(
       seedColor: seed,
       brightness: brightness,
+      dynamicSchemeVariant: white || seed == Colors.black
+          ? DynamicSchemeVariant.monochrome
+          : DynamicSchemeVariant.tonalSpot,
     );
+    if (white && brightness == Brightness.light) {
+      seeded = seeded.copyWith(surface: Colors.white);
+    }
     final scheme = pureBlack && brightness == Brightness.dark
         ? seeded.copyWith(
             surface: Colors.black,
@@ -50,6 +76,7 @@ abstract final class AppTheme {
     final theme = ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      fontFamilyFallback: cjkFontFallback,
       scaffoldBackgroundColor: scheme.surface,
       pageTransitionsTheme: pageTransitions(television: television),
       appBarTheme: AppBarTheme(

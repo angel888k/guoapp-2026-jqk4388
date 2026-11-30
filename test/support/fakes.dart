@@ -117,6 +117,9 @@ DownloadJob downloadJob(
   double progress = 1,
   int bytes = 0,
   int created = 0,
+  int revision = 0,
+  bool danmakuCached = false,
+  int danmakuCount = 0,
 }) => DownloadJob(
   id: '${drama.id}:$episode',
   drama: drama,
@@ -125,6 +128,9 @@ DownloadJob downloadJob(
   progress: progress,
   bytes: bytes,
   created: created,
+  revision: revision,
+  danmakuCached: danmakuCached,
+  danmakuCount: danmakuCount,
 );
 
 DramaDetail dramaDetail(
@@ -157,6 +163,7 @@ class FakeRepository extends AppRepository {
   List<RankingBoard> boardList = const [];
   final cachedPages = <String, CatalogPage>{};
   final catalogRequests = <String>[];
+  final catalogLanes = <String>[];
   final rankingRequests = <String>[];
   final recommendRequests = <({bool more, bool force})>[];
   String failure = '';
@@ -265,8 +272,10 @@ class FakeRepository extends AppRepository {
     int page = 1,
     String query = '',
     String category = '',
+    String lane = '',
     bool force = false,
   }) async {
+    catalogLanes.add(lane);
     catalogRequests.add('$source|$category|$query|$page${force ? '!' : ''}');
     if (failure.isNotEmpty) throw AppFailure(failure);
     return pageFor(source, category, query, page);
@@ -285,14 +294,24 @@ class FakeRepository extends AppRepository {
       throw AppFailure('测试数据没有海报');
 
   final details = <String, DramaDetail>{};
+  final seasonLists = <String, List<DramaSeason>>{};
   String detailFailure = '';
+  String seasonFailure = '';
   int detailRequests = 0;
+  int seasonRequests = 0;
 
   @override
   Future<DramaDetail> detail(Drama drama) async {
     detailRequests++;
     if (detailFailure.isNotEmpty) throw AppFailure(detailFailure);
     return details[drama.id] ?? DramaDetail(drama, const []);
+  }
+
+  @override
+  Future<List<DramaSeason>> seasons(Drama drama) async {
+    seasonRequests++;
+    if (seasonFailure.isNotEmpty) throw AppFailure(seasonFailure);
+    return seasonLists[drama.id] ?? const [];
   }
 
   @override

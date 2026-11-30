@@ -6,8 +6,10 @@ import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
+import '../../android_exo_player.dart';
 import '../../playback_preferences.dart';
 import '../../playback_session.dart';
+import 'audio_artwork.dart';
 import 'playback_handle.dart';
 
 class PlayerVideo extends StatelessWidget {
@@ -22,15 +24,46 @@ class PlayerVideo extends StatelessWidget {
   final VideoFit fit;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => StreamBuilder(
+    stream: player.stream.tracks,
+    initialData: player.state.tracks,
+    builder: (context, snapshot) {
+      final session = handle.session;
+      return session.audio || audioOnly(snapshot.requireData)
+          ? AudioArtwork(drama: session.detail.drama)
+          : _video(context);
+    },
+  );
+
+  Widget _video(BuildContext context) {
+    final platform = player.platform;
     final controller = handle.video(player);
-    final video = Video(
-      controller: controller,
-      controls: NoVideoControls,
-      fill: Colors.black,
-      fit: BoxFit.fill,
-      pauseUponEnteringBackgroundMode: false,
-    );
+    final Widget video;
+    if (platform is AndroidExoPlayer) {
+      video = ValueListenableBuilder<int?>(
+        valueListenable: platform.textureId,
+        builder: (context, textureId, _) {
+          if (textureId == null) return const ColoredBox(color: Colors.black);
+          final rotation = player.state.videoParams.rotate ?? 0;
+          final texture = Texture(
+            textureId: textureId,
+            filterQuality: FilterQuality.low,
+          );
+          if (rotation % 360 == 0) return texture;
+          return RotatedBox(quarterTurns: (rotation ~/ 90) % 4, child: texture);
+        },
+      );
+    } else if (controller != null) {
+      video = Video(
+        controller: controller,
+        controls: NoVideoControls,
+        fill: Colors.black,
+        fit: BoxFit.fill,
+        pauseUponEnteringBackgroundMode: false,
+      );
+    } else {
+      return const ColoredBox(color: Colors.black);
+    }
     final ratio = MediaQuery.devicePixelRatioOf(context);
     return ColoredBox(
       color: Colors.black,
@@ -54,7 +87,10 @@ class PlayerVideo extends StatelessWidget {
               ),
             );
             final output = size * ratio;
-            if (!Platform.isWindows || !output.isFinite || output.isEmpty) {
+            if (!Platform.isWindows ||
+                controller == null ||
+                !output.isFinite ||
+                output.isEmpty) {
               return sized;
             }
             return _OutputSize(
