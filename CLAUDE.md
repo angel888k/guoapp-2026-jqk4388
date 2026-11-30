@@ -19,12 +19,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - Android/Flutter/Go/JDK/Gradle 工具链：`M:\software\android-build`（`sdk`、`flutter`、`go`、`jdk`、`gradle`）
 - `adb`：`M:\software\platform-tools\adb.exe`（1.0.41 / 34.0.1，已在 PATH）
-- 调试平板：Samsung Galaxy Tab S8 Ultra `SM-X820`（`adb` 序列号 `R54X902MBLN`，product `gts10pwifixx`）；另有 `192.168.1.88:5555`（`BA002`）
+- 调试平板：Samsung Galaxy Tab S8 Ultra `SM-X820`（`adb` 序列号 `R54X902MBLN`，product `gts10pwifixx`）；另有电视盒子 `192.168.1.88:5555`（`BA002`）
 - 平板上的应用包名：`com.guoapp.app`，release 安装包（`run-as` 不可用），站源模块只能从应用「模块」页从文件安装：`adb push <模块>.zip /sdcard/Download/`
-- 本机外网走系统代理 `127.0.0.1:5252`；Node 脚本要带 `$env:HTTPS_PROXY`、`$env:HTTP_PROXY` 与 `$env:NODE_USE_ENV_PROXY=1` 才能连出去
+- 本机外网走系统代理 `192.168.1.48:5252`；Node 脚本要带 `$env:HTTPS_PROXY`、`$env:HTTP_PROXY` 与 `$env:NODE_USE_ENV_PROXY=1` 才能连出去
 - 站源模块打包与校验：在 `M:\Docment\GitHub\guoapp-modules` 下执行 `python .github/scripts/modules_release.py plan`，产物在 `dist/`
 - Go 工具链：`M:\software\android-build\go`（`bin\go.exe`，不在 PATH，用绝对路径调用）
 
 ## 站源
 
-本体不内置站源，站源是运行时加载的 JS 模块（`native/core/module_*.go`，示例 `native/module_example`）。官方站源正从私有仓库 `guoapp-sources`（本机 `../guoapp-sources`）里的 Go 代码改写成 JS 模块，改写后的模块放在同级文件夹 `../guoapp-modules/<标识>/`（那里有自己的 `CLAUDE.md`）；`guoapp-sources` 只读、只作对照，不要改动，也不再编译。探测脚本 skill `masked-probe` 在 `guoapp-sources` 的 `.claude/skills/` 里。其中的硬性规定在此重申：允许直接访问的站源只有 `红果` `韩小圈` `鬼片` `青空`，其他站点（包括新增）不得以任何形式直接访问，也不得编写或运行会输出站点内容的测试，需要真实数据时写脚本交给用户在会话外运行。
+本体不内置站源，站源是运行时加载的 JS 模块（`native/core/module_*.go`，示例 `native/module_example`）。官方站源正从私有仓库 `guoapp-sources`（本机 `../guoapp-sources`）里的 Go 代码改写成 JS 模块，改写后的模块放在同级文件夹 `../guoapp-modules/<标识>/`（那里有自己的 `CLAUDE.md`）；`guoapp-sources` 只读、只作对照，不要改动，也不再编译。探测脚本 skill `masked-probe` 在 `guoapp-sources` 的 `.claude/skills/` 里。需要真实数据时调用插件调试EDGE浏览器获取数据接口（`M:\Docment\GitHub\blank\edge-debug`）。
