@@ -81,6 +81,47 @@ func cencTestFile(key []byte, spans [][]uint32, chunkOffsets [2]uint32) ([]byte,
 	return file, plain, len(head) + 8
 }
 
+func TestCENCLowerHEVCCLevel(t *testing.T) {
+	build := func(width, height uint16, level byte) ([]byte, int, int, int) {
+		body := make([]byte, 78)
+		binary.BigEndian.PutUint16(body[24:], width)
+		binary.BigEndian.PutUint16(body[26:], height)
+		codecBody := make([]byte, 23)
+		codecBody[12] = level
+		codecBody[22] = 2
+		vps := make([]byte, 29)
+		vps[21] = level
+		codecBody = append(codecBody, 0x20, 0, 1, 0, byte(len(vps)))
+		codecBody = append(codecBody, vps...)
+		sps := make([]byte, 84)
+		sps[18] = level
+		codecBody = append(codecBody, 0x21, 0, 1, 0, byte(len(sps)))
+		codecBody = append(codecBody, sps...)
+		codec := cencTestBox("hvcC", codecBody)
+		entry := cencTestBox("encv", body, codec)
+		base := len(entry) - len(codec) + 8
+		return entry, base + 12, base + 23 + 3 + 2 + 21, base + 23 + 3 + 2 + 29 + 3 + 2 + 18
+	}
+	entry, headerLevel, vpsLevel, spsLevel := build(1080, 1920, 186)
+	lowerHEVCCLevel(entry, mp4Box{kind: "encv", body: 8, end: len(entry)}, 78, "hvc1")
+	for name, index := range map[string]int{"hvcC": headerLevel, "VPS": vpsLevel, "SPS": spsLevel} {
+		if entry[index] != 123 {
+			t.Fatalf("1080p %s 等级未修正：%d", name, entry[index])
+		}
+	}
+	entry, headerLevel, _, _ = build(3840, 2160, 186)
+	lowerHEVCCLevel(entry, mp4Box{kind: "encv", body: 8, end: len(entry)}, 78, "hvc1")
+	if entry[headerLevel] != 186 {
+		t.Fatalf("4K hvcC 等级被误改：%d", entry[headerLevel])
+	}
+	entry, headerLevel, _, _ = build(1080, 1920, 186)
+	copy(entry[4:8], "hvc1")
+	lowerHEVCCLevel(entry, mp4Box{kind: "hvc1", body: 8, end: len(entry)}, 78, "hvc1")
+	if entry[headerLevel] != 123 {
+		t.Fatalf("明文 hvc1 等级未修正：%d", entry[headerLevel])
+	}
+}
+
 func TestCENCLayoutDecryptsAnyRange(t *testing.T) {
 	key := []byte("0123456789abcdef")
 	for name, spans := range map[string][][]uint32{

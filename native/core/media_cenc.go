@@ -101,6 +101,9 @@ func cencTrackSamples(moov []byte, track mp4Box) ([]cencSample, error) {
 	entry := entries[0]
 	fixed := map[string]int{"encv": 78, "enca": 28}[entry.kind]
 	if fixed == 0 {
+		if entry.kind == "hvc1" || entry.kind == "hev1" {
+			lowerHEVCCLevel(moov, entry, 78, entry.kind)
+		}
 		return nil, nil
 	}
 	if len(entries) != 1 || entry.end-entry.body < fixed {
@@ -213,6 +216,7 @@ func cencTrackSamples(moov []byte, track mp4Box) ([]cencSample, error) {
 	if len(samples) != count {
 		return nil, errCENCLayout
 	}
+	lowerHEVCCLevel(moov, entry, fixed, string(moov[format.body:format.body+4]))
 	copy(moov[entry.start+4:], moov[format.body:format.body+4])
 	for _, kind := range []string{"senc", "saiz", "saio"} {
 		if box, found := boxes[kind]; found {
@@ -221,6 +225,65 @@ func cencTrackSamples(moov []byte, track mp4Box) ([]cencSample, error) {
 	}
 	copy(moov[protection.start+4:], "free")
 	return samples, nil
+}
+
+func lowerHEVCCLevel(moov []byte, entry mp4Box, fixed int, frame string) {
+	if frame != "hvc1" && frame != "hev1" {
+		return
+	}
+	if entry.kind != "encv" && entry.kind != "hvc1" && entry.kind != "hev1" {
+		return
+	}
+	if entry.end-entry.body < fixed || entry.end-entry.body < 26 {
+		return
+	}
+	codec, found := mp4Child(moov, entry.body+fixed, entry.end, "hvcC")
+	if !found || codec.end-codec.body < 23 {
+		return
+	}
+	width := int(binary.BigEndian.Uint16(moov[entry.body+24:]))
+	height := int(binary.BigEndian.Uint16(moov[entry.body+26:]))
+	if width*height > 1920*1080 {
+		return
+	}
+	level := moov[codec.body+12]
+	if level <= 123 {
+		return
+	}
+	moov[codec.body+12] = 123
+	lowerHEVCNALLevels(moov, codec, level)
+}
+
+func lowerHEVCNALLevels(moov []byte, codec mp4Box, level byte) {
+	count := int(moov[codec.body+22])
+	position := codec.body + 23
+	for index := 0; index < count; index++ {
+		if position+3 > codec.end {
+			return
+		}
+		kind := moov[position] & 0x3f
+		nalus := int(binary.BigEndian.Uint16(moov[position+1:]))
+		position += 3
+		for index := 0; index < nalus; index++ {
+			if position+2 > codec.end {
+				return
+			}
+			size := int(binary.BigEndian.Uint16(moov[position:]))
+			position += 2
+			if position+size > codec.end {
+				return
+			}
+			if kind == 32 || kind == 33 {
+				for index := 0; index < min(size, 32); index++ {
+					if moov[position+index] == level {
+						moov[position+index] = 123
+						break
+					}
+				}
+			}
+			position += size
+		}
+	}
 }
 
 func newCENCLayout(moov []byte, start, total int64, key []byte) (*cencLayout, error) {
