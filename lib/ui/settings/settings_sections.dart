@@ -193,6 +193,10 @@ class SettingsSection extends StatelessWidget {
   List<Widget> _playback(BuildContext context) {
     final preferences = store.playbackPreferences;
     final television = AppScope.of(context).television;
+    final exo =
+        Platform.isAndroid &&
+        !television &&
+        preferences.androidEngine == AndroidPlayerEngine.exoplayer;
     void savePreferences(PlaybackPreferences next) =>
         saveSetting(context, () => store.setPlaybackPreferences(next));
     return [
@@ -232,7 +236,7 @@ class SettingsSection extends StatelessWidget {
       ),
       SettingsCard(
         children: [
-          if (Platform.isAndroid)
+          if (Platform.isAndroid && !television)
             ValueTile<AndroidPlayerEngine>(
               title: tr('播放内核'),
               subtitle: tr(
@@ -247,21 +251,18 @@ class SettingsSection extends StatelessWidget {
             title: tr('解码方式'),
             subtitle: Platform.isIOS
                 ? tr('默认和硬解直通支持画中画，遇到播放问题可切换兼容模式。下次打开视频时生效')
-                : Platform.isAndroid &&
-                      preferences.androidEngine == AndroidPlayerEngine.exoplayer
+                : exo
                 ? tr('硬解失败会自动回退系统软解，画面异常时可手动切换软解。下次打开视频时生效')
+                : television
+                ? tr('电视端使用内置 mpv 播放；有声音没画面或卡顿时可切换解码方式，下次打开视频时生效')
                 : tr('有声音没画面或卡顿时可换兼容方式，下次打开视频时生效'),
             options: Platform.isAndroid
-                ? (preferences.androidEngine == AndroidPlayerEngine.exoplayer
-                      ? _exoDecoders
-                      : _androidDecoders)
+                ? (exo ? _exoDecoders : _androidDecoders)
                 : Platform.isIOS
                 ? _iosDecoders
                 : _decoders,
             value:
-                Platform.isAndroid &&
-                    preferences.androidEngine ==
-                        AndroidPlayerEngine.exoplayer &&
+                exo &&
                     preferences.televisionDecoder != TelevisionDecoder.software
                 ? TelevisionDecoder.optimized
                 : preferences.televisionDecoder,
@@ -270,8 +271,7 @@ class SettingsSection extends StatelessWidget {
             ),
           ),
           if (Platform.isAndroid) const _RenderingTile(),
-          if (!Platform.isAndroid ||
-              preferences.androidEngine == AndroidPlayerEngine.mpv)
+          if (!Platform.isAndroid || !exo)
             SwitchTile(
               title: tr('预开下一集'),
               subtitle: tr('提前打开下一集的播放器，切集无需等待'),

@@ -47,6 +47,7 @@ class PlaybackHandle {
     final decoder = preferences.televisionDecoder;
     final useExoPlayer =
         Platform.isAndroid &&
+        !television &&
         preferences.androidEngine == AndroidPlayerEngine.exoplayer;
     final Player main;
     final Player? standby;
